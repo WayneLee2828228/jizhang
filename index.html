@@ -106,7 +106,7 @@ input.t,select.t{width:100%;border:1px solid var(--line);background:var(--bg);co
       <span id="mLabel">—</span>
       <button class="iconbtn" id="nextM" aria-label="下个月">›</button>
     </div>
-    <div style="display:flex;gap:8px"><button class="iconbtn" id="openTheme" aria-label="配色">🎨</button><button class="iconbtn" id="openSet" aria-label="设置">⚙︎</button></div>
+    <div style="display:flex;gap:8px"><button class="iconbtn" id="openInbox" aria-label="导入自动记录">📥</button><button class="iconbtn" id="openTheme" aria-label="配色">🎨</button><button class="iconbtn" id="openSet" aria-label="设置">⚙︎</button></div>
   </header>
 
   <div id="banner"></div>
@@ -142,7 +142,7 @@ input.t,select.t{width:100%;border:1px solid var(--line);background:var(--bg);co
 <!-- add sheet -->
 <div class="sheet" id="addSheet" role="dialog" aria-label="记一笔">
  <div class="in">
-  <h3>记一笔</h3>
+  <h3 id="addTitle">记一笔</h3>
   <div class="amtbox">
     <input id="amt" inputmode="decimal" placeholder="0.00" autocomplete="off">
     <div class="seg" id="curSeg"><button data-c="SGD" class="on">S$</button><button data-c="MYR">RM</button></div>
@@ -193,6 +193,21 @@ input.t,select.t{width:100%;border:1px solid var(--line);background:var(--bg);co
   <div class="err" id="setErr"></div>
   <button class="btn" id="saveSet">保存设置</button>
   <button class="btn ghost" id="cancelSet">关闭</button>
+ </div>
+</div>
+
+<div class="sheet" id="inboxSheet" role="dialog" aria-label="导入自动记录">
+ <div class="in">
+  <h3>📥 导入自动记录</h3>
+  <div class="sub" style="margin-bottom:10px">Apple Pay 和 Siri 记下的每一笔，会自动存进 iCloud 云盘里的 <b>jizhang-inbox.txt</b>。点下面按钮选这个文件，就会把新的记录一次过加进来（已经导入过的不会重复）。</div>
+  <label class="btn" style="display:block;text-align:center;margin-top:0">选择 jizhang-inbox.txt 导入<input type="file" id="inboxFile" accept=".txt,text/plain" style="display:none"></label>
+  <div class="sub" id="inboxLast" style="margin-top:8px;text-align:center"></div>
+  <div class="err" id="inboxErr"></div>
+  <details style="margin-top:6px">
+   <summary class="sub" style="font-weight:700;cursor:pointer">文件在哪里？</summary>
+   <div class="sub" style="line-height:1.7;margin-top:6px">选文件时 → 浏览 → iCloud 云盘 → Shortcuts（快捷指令）文件夹 → jizhang-inbox.txt。<br>分类是按商家名自动猜的；猜错了就点那笔记录改一下，下次同一个商家会记住你选的分类。</div>
+  </details>
+  <button class="btn ghost" id="closeInbox">关闭</button>
  </div>
 </div>
 
@@ -292,7 +307,8 @@ function render(){
   sorted.forEach(e=>{
     if(e.date!==last){last=e.date;const d=new Date(e.date+"T00:00:00");h+=`<div class="day row"><span>${+e.date.slice(5,7)}月${+e.date.slice(8)}日 · 周${"日一二三四五六"[d.getDay()]}${e.date===ymd(new Date())?" · 今天":""}</span><span>${money(dt[e.date])}</span></div>`}
     const c=CMAP[e.cat]||CMAP.other;
-    h+=`<div class="item"><div class="emo" style="background:${c.c}40">${c.e}</div><div class="mid"><div class="name">${c.n}${e.auto?' <span class="sub">· 自动</span>':''}</div>${e.note?`<div class="note">${esc(e.note)}</div>`:""}</div>
+    const srcTag=e.src==="pay"?" · Apple Pay":e.src==="siri"?" · Siri":"";
+    h+=`<div class="item" data-id="${esc(e.id)}"><div class="emo" style="background:${c.c}40">${c.e}</div><div class="mid"><div class="name">${c.n}${e.auto?' <span class="sub">· 自动</span>':''}${srcTag?`<span class="sub">${srcTag}</span>`:''}</div>${e.note?`<div class="note">${esc(e.note)}</div>`:""}</div>
     <div class="amt">${money(e.amount,e.cur)}${e.cur==="MYR"?`<small>≈ ${money(e.sgd)}</small>`:""}</div>
     ${canWrite?`<button class="del" data-id="${esc(e.id)}" aria-label="删除">✕</button>`:""}</div>`;
   });
@@ -352,7 +368,9 @@ function buildCatGrid(){
 function setCur(c){selCur=c;document.querySelectorAll("#curSeg button").forEach(b=>b.classList.toggle("on",b.dataset.c===c))}
 $("catGrid").addEventListener("click",e=>{const b=e.target.closest(".cat");if(!b)return;selCat=b.dataset.k;buildCatGrid()});
 $("curSeg").addEventListener("click",e=>{const b=e.target.closest("button");if(b)setCur(b.dataset.c)});
+let editId=null, editOrig=null;
 $("fab").addEventListener("click",()=>{
+  editId=null;editOrig=null;$("addTitle").textContent="记一笔";$("saveBtn").textContent="保存";
   $("amt").value="";$("note").value="";$("addErr").textContent="";
   const t=new Date(); $("date").value = viewMonth===ym(t)? ymd(t) : viewMonth+"-01";
   selCat=lsGet("lastCat","food"); if(!CMAP[selCat]) selCat="food";
@@ -369,11 +387,17 @@ $("saveBtn").addEventListener("click",async()=>{
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){$("addErr").textContent="请选日期";return}
   saving=true;$("saveBtn").disabled=true;
   const rate=+settings.rate||3.15;
-  const doc={amount:Math.round(amount*100)/100,cur:selCur,sgd:selCur==="MYR"?amount/rate:amount,cat:selCat,note:$("note").value.trim().slice(0,60),date,month:date.slice(0,7),ts:Date.now()};
+  let doc={amount:Math.round(amount*100)/100,cur:selCur,sgd:selCur==="MYR"?amount/rate:amount,cat:selCat,note:$("note").value.trim().slice(0,60),date,month:date.slice(0,7),ts:Date.now()};
+  if(editId&&editOrig) doc={...editOrig,...doc,ts:editOrig.ts||doc.ts};
   try{
-    await db.collection("ledger").doc().set(doc);
-    lsSet("lastCat",selCat);lsSet("lastCur",selCur);
-    closeSheets();toast("已记下 "+money(doc.amount,doc.cur));
+    await db.collection("ledger").doc(editId||undefined).set(doc);
+    if(editId){
+      if(editOrig&&editOrig.m&&editOrig.cat!==doc.cat) learnMerchant(editOrig.m,doc.cat);
+      closeSheets();toast("已修改");
+    }else{
+      lsSet("lastCat",selCat);lsSet("lastCur",selCur);
+      closeSheets();toast("已记下 "+money(doc.amount,doc.cur));
+    }
     if(doc.month!==viewMonth){viewMonth=doc.month;subscribeMonth()}
   }catch(e){
     $("addErr").textContent = e&&e.code==="invalid_argument" ? "你没有权限写入这本账。" : e&&e.code==="quota_exceeded" ? "记录已满，请删除一些旧记录。" : "保存失败，请再试一次。";
@@ -383,7 +407,8 @@ $("amt").addEventListener("keydown",e=>{if(e.key==="Enter")$("saveBtn").click()}
 
 /* ---------- delete ---------- */
 $("list").addEventListener("click",async e=>{
-  const b=e.target.closest(".del");if(!b)return;
+  const b=e.target.closest(".del");
+  if(!b){const it=e.target.closest(".item");if(it&&it.dataset.id&&canWrite)openEdit(it.dataset.id);return}
   if(!b.classList.contains("confirm")){
     document.querySelectorAll(".del.confirm").forEach(x=>{x.classList.remove("confirm");x.textContent="✕"});
     b.classList.add("confirm");b.textContent="删除?";return;
@@ -538,6 +563,81 @@ function quickAddFromHash(){
   const n=q.get("note");if(n)$("note").value=n.slice(0,60);
 }
 window.addEventListener("hashchange",quickAddFromHash);
+
+/* ---------- edit an entry ---------- */
+function openEdit(id){
+  const e=entries.find(x=>x.id===id);if(!e)return;
+  editId=id;editOrig={...e};delete editOrig.id;
+  $("addTitle").textContent="修改这笔";$("saveBtn").textContent="保存修改";
+  $("amt").value=e.amount;$("note").value=e.note||"";$("date").value=e.date;$("addErr").textContent="";
+  selCat=CMAP[e.cat]?e.cat:"other";setCur(e.cur==="MYR"?"MYR":"SGD");buildCatGrid();openSheet("addSheet");
+}
+
+/* ---------- auto-record inbox (Apple Pay / Siri via Shortcuts) ----------
+   Each line in jizhang-inbox.txt:  时间|金额|商家或备注|来源
+   e.g. 2026-12-02T12:31:05+08:00|S$8.50|KOPITIAM|DBS Visa      (Apple Pay)
+        2026-12-02T19:02:11+08:00|6|鸡饭|现金                     (Siri)        */
+const RULES=[
+ [/grab ?food|foodpanda|deliveroo|kopitiam|koufu|food ?(court|republic|junction)|hawker|mcdonald|kfc|burger|subway|starbucks|coffee|toast ?box|ya ?kun|kopi|cafe|bakery|bread|restaurant|bistro|kitchen|noodle|\brice\b|chicken|fairprice|ntuc|sheng ?siong|cold ?storage|giant|7-?eleven|cheers|mr ?d\.?i\.?y|午|早|晚|饭|面|餐|咖啡|茶|菜|吃|喝|水果|宵夜|超市/i,"food"],
+ [/simplygo|transitlink|smrt|sbs|mrt|\bbus\b|comfort|cdg|zig|grab(?! ?food)|gojek|tada|ryde|taxi|ez-?link|petrol|shell|esso|caltex|\bspc\b|parking|toll|touch ?n ?go|ktm|车|地铁|巴士|油|停车|德士/i,"transport"],
+ [/singtel|starhub|\bm1\b|circles|\beight\b|u ?mobile|hotlink|maxis|celcom|sp ?group|sp ?services|tnb|电费|水费|网费|话费/i,"bills"],
+ [/netflix|spotify|disney|youtube|apple\.com|steam|playstation|nintendo|cinema|golden ?village|shaw|cathay|ktv|电影|游戏/i,"fun"],
+ [/shopee|lazada|amazon|taobao|uniqlo|ikea|daiso|muji|watsons|guardian|decathlon|courts|harvey ?norman|challenger|买|衣|鞋/i,"shopping"],
+ [/airline|airasia|scoot|singapore ?air|jetstar|agoda|booking\.com|airbnb|klook|trip\.com|hotel|机票|酒店/i,"travel"],
+ [/insurance|prudential|\baia\b|great ?eastern|\bincome\b|保险/i,"insurance"]
+];
+function merchantKey(m){return String(m||"").toLowerCase().replace(/[^a-z一-鿿]+/g," ").trim().slice(0,40)}
+function learned(){try{return JSON.parse(localStorage.getItem("jz_mcat")||"{}")||{}}catch(e){return {}}}
+function learnMerchant(m,cat){const k=merchantKey(m);if(!k)return;const o=learned();o[k]=cat;lsSet("jz_mcat",JSON.stringify(o))}
+function guessCat(m){
+  const k=merchantKey(m),L=learned();if(k&&L[k]&&CMAP[L[k]])return L[k];
+  for(const [re,c] of RULES)if(re.test(m||""))return c;
+  return "other";
+}
+function hashStr(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;return (h>>>0).toString(36)}
+function parseWhen(t){
+  t=String(t||"").trim();if(!t)return null;
+  let d=new Date(t);if(!isNaN(d))return d;
+  d=new Date(t.replace(/\s+at\s+/i," ").replace(/[年月]/g,"-").replace(/日/g,""));return isNaN(d)?null:d;
+}
+function parseInboxLine(line){
+  const p=line.split("|").map(x=>x.trim());if(p.length<2)return null;
+  const [when,amtRaw,what="",src=""]=p;
+  const m=String(amtRaw).replace(/,/g,"").match(/-?\d+(\.\d+)?/);if(!m)return null;
+  const amount=Math.round(Math.abs(parseFloat(m[0]))*100)/100;if(!(amount>0))return null;
+  const cur=/RM|MYR|马币|令吉/i.test(amtRaw+" "+what)?"MYR":"SGD";
+  const d=parseWhen(when)||new Date();
+  const isCash=/现金|cash|siri/i.test(src)||!src;
+  return {amount,cur,what:what.slice(0,60),date:ymd(d),ts:d.getTime(),src:isCash?"siri":"pay",card:src.slice(0,30)};
+}
+function seenSet(){try{return new Set(JSON.parse(localStorage.getItem("jz_inbox_seen")||"[]"))}catch(e){return new Set()}}
+function showInboxLast(){const t=lsGet("jz_inbox_last","");$("inboxLast").textContent=t?"上次导入："+t:"还没导入过"}
+$("openInbox").addEventListener("click",()=>{$("inboxErr").textContent="";showInboxLast();openSheet("inboxSheet")});
+$("closeInbox").addEventListener("click",closeSheets);
+$("inboxFile").addEventListener("change",async ev=>{
+  const f=ev.target.files&&ev.target.files[0];ev.target.value="";if(!f)return;
+  $("inboxErr").textContent="";
+  try{
+    const lines=(await f.text()).split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+    const seen=seenSet(), rate=+settings.rate||3.15;
+    let added=0,bad=0,lastMonth=null;
+    for(const line of lines){
+      const h=hashStr(line);if(seen.has(h))continue;
+      const r=parseInboxLine(line);
+      if(!r){bad++;seen.add(h);continue}
+      const doc={amount:r.amount,cur:r.cur,sgd:r.cur==="MYR"?r.amount/rate:r.amount,cat:guessCat(r.what),note:r.what,date:r.date,month:r.date.slice(0,7),ts:r.ts,src:r.src,m:r.src==="pay"?r.what:""};
+      await db.collection("ledger").doc("ib_"+h).set(doc);
+      seen.add(h);added++;lastMonth=doc.month;
+    }
+    lsSet("jz_inbox_seen",JSON.stringify([...seen]));
+    const stamp=new Date();lsSet("jz_inbox_last",`${ymd(stamp)} ${pad(stamp.getHours())}:${pad(stamp.getMinutes())} · 新增 ${added} 笔`);
+    showInboxLast();
+    if(!lines.length){$("inboxErr").textContent="这个文件是空的。";return}
+    closeSheets();
+    toast(added?`已导入 ${added} 笔${bad?`（${bad} 行看不懂，已跳过）`:""}`:"没有新的记录");
+    if(added&&lastMonth&&lastMonth!==viewMonth&&lastMonth<=ym(new Date())){viewMonth=lastMonth;subscribeMonth()}
+  }catch(e){$("inboxErr").textContent="读取失败，请确认选的是 jizhang-inbox.txt"}
+});
 
 /* ---------- boot ---------- */
 render();
