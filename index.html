@@ -603,7 +603,7 @@ function parseWhen(t){
 function parseInboxLine(line){
   const p=line.split("|").map(x=>x.trim());if(p.length<2)return null;
   const [when,amtRaw,what0="",src=""]=p;
-  const isNotif=/通知|notif/i.test(src);
+  const isNotif=/通知|notif|transfer/i.test(src)||/[a-z]{4,}/i.test(String(amtRaw).replace(/RM|MYR|SGD/gi,""));
   // prefer a number right after a currency mark (RM12.50 / S$8 / SGD 3.20), else the first number
   const txt=String(amtRaw).replace(/,/g,"");
   const m=txt.match(/(RM|MYR|S\$|SGD|\$)\s*(\d+(?:\.\d+)?)/i);let val=m?m[2]:null;
