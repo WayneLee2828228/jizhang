@@ -607,14 +607,17 @@ function parseInboxLine(line){
   // prefer a number right after a currency mark (RM12.50 / S$8 / SGD 3.20), else the first number
   const txt=String(amtRaw).replace(/,/g,"");
   const m=txt.match(/(RM|MYR|S\$|SGD|\$)\s*(\d+(?:\.\d+)?)/i);let val=m?m[2]:null;
-  if(isNotif&&!/\bpaid\b|已付|付款成功/i.test(txt))return null; // skip TNG promos / points / limits
+  const isXfer=/transferred to/i.test(txt);
+  if(isNotif&&!/\bpaid\b|已付|付款成功/i.test(txt)&&!isXfer)return null; // skip TNG promos / points / limits
   if(!val){if(isNotif)return null;const f=txt.match(/\d+(\.\d+)?/);if(!f)return null;val=f[0]}
   const amount=Math.round(parseFloat(val)*100)/100;if(!(amount>0))return null;
   const cur=(m?/RM|MYR/i.test(m[1]):/RM|MYR|马币|令吉/i.test(amtRaw+" "+what0))?"MYR":"SGD";
   let what=what0;
   if(isNotif){
-    const to=txt.match(/paid\s+(?:RM|MYR|S\$|SGD)\s*[\d.]+\s+(?:to|for|at)\s+(.+)$/i);
+    const after=m?txt.slice(m.index+m[0].length):txt;
+    const to=after.match(/\b(?:to|for|at)\s+(.+)$/i);
     what=to?to[1].replace(/\s*\bSDN\.?\s*(BHD|B)?\b\.*\s*$/i,"").replace(/[.\s]+$/,"").trim():(what0||amtRaw);
+    if(isXfer)what="转账给 "+what;
   }
   const d=parseWhen(when)||new Date();
   const s=/tng|touch/i.test(src)?"tng":/现金|cash|siri/i.test(src)||!src?"siri":"pay";
