@@ -307,7 +307,7 @@ function render(){
   sorted.forEach(e=>{
     if(e.date!==last){last=e.date;const d=new Date(e.date+"T00:00:00");h+=`<div class="day row"><span>${+e.date.slice(5,7)}月${+e.date.slice(8)}日 · 周${"日一二三四五六"[d.getDay()]}${e.date===ymd(new Date())?" · 今天":""}</span><span>${money(dt[e.date])}</span></div>`}
     const c=CMAP[e.cat]||CMAP.other;
-    const srcTag=e.src==="pay"?" · Apple Pay":e.src==="siri"?" · Siri":"";
+    const srcTag=e.src==="pay"?" · Apple Pay":e.src==="siri"?" · Siri":e.src==="tng"?" · TNG":"";
     h+=`<div class="item" data-id="${esc(e.id)}"><div class="emo" style="background:${c.c}40">${c.e}</div><div class="mid"><div class="name">${c.n}${e.auto?' <span class="sub">· 自动</span>':''}${srcTag?`<span class="sub">${srcTag}</span>`:''}</div>${e.note?`<div class="note">${esc(e.note)}</div>`:""}</div>
     <div class="amt">${money(e.amount,e.cur)}${e.cur==="MYR"?`<small>≈ ${money(e.sgd)}</small>`:""}</div>
     ${canWrite?`<button class="del" data-id="${esc(e.id)}" aria-label="删除">✕</button>`:""}</div>`;
@@ -578,11 +578,11 @@ function openEdit(id){
    e.g. 2026-12-02T12:31:05+08:00|S$8.50|KOPITIAM|DBS Visa      (Apple Pay)
         2026-12-02T19:02:11+08:00|6|鸡饭|现金                     (Siri)        */
 const RULES=[
- [/grab ?food|foodpanda|deliveroo|kopitiam|koufu|food ?(court|republic|junction)|hawker|mcdonald|kfc|burger|subway|starbucks|coffee|toast ?box|ya ?kun|kopi|cafe|bakery|bread|restaurant|bistro|kitchen|noodle|\brice\b|chicken|fairprice|ntuc|sheng ?siong|cold ?storage|giant|7-?eleven|cheers|mr ?d\.?i\.?y|午|早|晚|饭|面|餐|咖啡|茶|菜|吃|喝|水果|宵夜|超市/i,"food"],
+ [/grab ?food|foodpanda|deliveroo|kopitiam|koufu|food ?(court|republic|junction)|hawker|mcdonald|kfc|burger|subway|starbucks|coffee|toast ?box|ya ?kun|kopi|cafe|bakery|pastry|cake|dessert|bubble ?tea|chagee|restoran|kedai ?makan|mamak|nasi|mee|roti|makan|teh|speedmart|mart\b|mydin|lotus|aeon|jaya ?grocer|tesco|bread|restaurant|bistro|kitchen|noodle|\brice\b|chicken|fairprice|ntuc|sheng ?siong|cold ?storage|giant|7-?eleven|cheers|mr ?d\.?i\.?y|午|早|晚|饭|面|餐|咖啡|茶|菜|吃|喝|水果|宵夜|超市/i,"food"],
  [/simplygo|transitlink|smrt|sbs|mrt|\bbus\b|comfort|cdg|zig|grab(?! ?food)|gojek|tada|ryde|taxi|ez-?link|petrol|shell|esso|caltex|\bspc\b|parking|toll|touch ?n ?go|ktm|车|地铁|巴士|油|停车|德士/i,"transport"],
  [/singtel|starhub|\bm1\b|circles|\beight\b|u ?mobile|hotlink|maxis|celcom|sp ?group|sp ?services|tnb|电费|水费|网费|话费/i,"bills"],
  [/netflix|spotify|disney|youtube|apple\.com|steam|playstation|nintendo|cinema|golden ?village|shaw|cathay|ktv|电影|游戏/i,"fun"],
- [/shopee|lazada|amazon|taobao|uniqlo|ikea|daiso|muji|watsons|guardian|decathlon|courts|harvey ?norman|challenger|买|衣|鞋/i,"shopping"],
+ [/shopee|lazada|amazon|taobao|uniqlo|ikea|daiso|muji|watsons|guardian|decathlon|sports|courts|harvey ?norman|challenger|买|衣|鞋/i,"shopping"],
  [/airline|airasia|scoot|singapore ?air|jetstar|agoda|booking\.com|airbnb|klook|trip\.com|hotel|机票|酒店/i,"travel"],
  [/insurance|prudential|\baia\b|great ?eastern|\bincome\b|保险/i,"insurance"]
 ];
@@ -602,13 +602,23 @@ function parseWhen(t){
 }
 function parseInboxLine(line){
   const p=line.split("|").map(x=>x.trim());if(p.length<2)return null;
-  const [when,amtRaw,what="",src=""]=p;
-  const m=String(amtRaw).replace(/,/g,"").match(/-?\d+(\.\d+)?/);if(!m)return null;
-  const amount=Math.round(Math.abs(parseFloat(m[0]))*100)/100;if(!(amount>0))return null;
-  const cur=/RM|MYR|马币|令吉/i.test(amtRaw+" "+what)?"MYR":"SGD";
+  const [when,amtRaw,what0="",src=""]=p;
+  const isNotif=/通知|notif/i.test(src);
+  // prefer a number right after a currency mark (RM12.50 / S$8 / SGD 3.20), else the first number
+  const txt=String(amtRaw).replace(/,/g,"");
+  const m=txt.match(/(RM|MYR|S\$|SGD|\$)\s*(\d+(?:\.\d+)?)/i);let val=m?m[2]:null;
+  if(isNotif&&!/\bpaid\b|已付|付款成功/i.test(txt))return null; // skip TNG promos / points / limits
+  if(!val){if(isNotif)return null;const f=txt.match(/\d+(\.\d+)?/);if(!f)return null;val=f[0]}
+  const amount=Math.round(parseFloat(val)*100)/100;if(!(amount>0))return null;
+  const cur=(m?/RM|MYR/i.test(m[1]):/RM|MYR|马币|令吉/i.test(amtRaw+" "+what0))?"MYR":"SGD";
+  let what=what0;
+  if(isNotif){
+    const to=txt.match(/paid\s+(?:RM|MYR|S\$|SGD)\s*[\d.]+\s+(?:to|for|at)\s+(.+)$/i);
+    what=to?to[1].replace(/\s*\bSDN\.?\s*(BHD|B)?\b\.*\s*$/i,"").replace(/[.\s]+$/,"").trim():(what0||amtRaw);
+  }
   const d=parseWhen(when)||new Date();
-  const isCash=/现金|cash|siri/i.test(src)||!src;
-  return {amount,cur,what:what.slice(0,60),date:ymd(d),ts:d.getTime(),src:isCash?"siri":"pay",card:src.slice(0,30)};
+  const s=/tng|touch/i.test(src)?"tng":/现金|cash|siri/i.test(src)||!src?"siri":"pay";
+  return {amount,cur,what:what.slice(0,60),date:ymd(d),ts:d.getTime(),src:s,card:src.slice(0,30)};
 }
 function seenSet(){try{return new Set(JSON.parse(localStorage.getItem("jz_inbox_seen")||"[]"))}catch(e){return new Set()}}
 function showInboxLast(){const t=lsGet("jz_inbox_last","");$("inboxLast").textContent=t?"上次导入："+t:"还没导入过"}
@@ -625,7 +635,7 @@ $("inboxFile").addEventListener("change",async ev=>{
       const h=hashStr(line);if(seen.has(h))continue;
       const r=parseInboxLine(line);
       if(!r){bad++;seen.add(h);continue}
-      const doc={amount:r.amount,cur:r.cur,sgd:r.cur==="MYR"?r.amount/rate:r.amount,cat:guessCat(r.what),note:r.what,date:r.date,month:r.date.slice(0,7),ts:r.ts,src:r.src,m:r.src==="pay"?r.what:""};
+      const doc={amount:r.amount,cur:r.cur,sgd:r.cur==="MYR"?r.amount/rate:r.amount,cat:guessCat(r.what),note:r.what,date:r.date,month:r.date.slice(0,7),ts:r.ts,src:r.src,m:r.src!=="siri"?r.what:""};
       await db.collection("ledger").doc("ib_"+h).set(doc);
       seen.add(h);added++;lastMonth=doc.month;
     }
